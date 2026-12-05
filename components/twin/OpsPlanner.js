@@ -8,10 +8,21 @@ import { useDarkMap } from "@/lib/twin/useDarkMap";
 import { TYPES, INPUTS, defaults, recommend, compute, fmtT, STAGES, spentShare } from "@/lib/planner";
 import { lawsFor } from "@/lib/laws";
 import { nearestDistrict, districtById } from "@/lib/geo";
+import { useLang } from "@/lib/lang";
 
 const EMPTY = { type: "FeatureCollection", features: [] };
 const LS = "syr-ops-projects";
 const STAGE_COL = ["#5A4A3A", "#77736B", "#8E8A82", "#B9B6AE"];
+
+const TYPE_KK = {
+  school: "Мектеп",
+  clinic: "Емхана",
+  housing: "Тұрғын үй кешені",
+  mall: "Сауда орталығы",
+  park: "Саябақ",
+  kindergarten: "Балабақша",
+  road: "Жол",
+};
 
 function rect(p, areaM2, aspect = 1.6) {
   const w = Math.sqrt(areaM2 * aspect), d = areaM2 / w;
@@ -21,6 +32,8 @@ function rect(p, areaM2, aspect = 1.6) {
 function stageOf(p) { return STAGES.findIndex(([, a, b]) => p >= a && p < b); }
 
 export default function OpsPlanner() {
+  const { lang, pick } = useLang();
+  const typeLabel = (k) => (lang === "kk" ? TYPE_KK[k] || TYPES[k]?.name : TYPES[k]?.name);
   const box = useRef(null);
   const { map, err } = useDarkMap(box, { zoom: 14, pitch: 55 });
   const [projects, setProjects] = useState([]);
@@ -54,7 +67,6 @@ export default function OpsPlanner() {
     });
   }, [map]);
 
-  // redraw objects whenever projects change
   useEffect(() => {
     if (!map || !map.getSource("ops-plan")) return;
     const plan = [], built = [];
@@ -64,17 +76,15 @@ export default function OpsPlanner() {
       plan.push({ type: "Feature", properties: { id: pr.id, c: TYPES[pr.type].color, h: H }, geometry: geom });
       const p = pr.progress || 0;
       if (p > 0) {
-        const st = stageOf(p);
         if (p < 0.22) built.push({ type: "Feature", properties: { id: pr.id, c: p < 0.1 ? STAGE_COL[0] : STAGE_COL[1], h: p < 0.1 ? 0.3 : 1.2, b: 0 }, geometry: geom });
         else {
           const hFrame = H * Math.min(1, (p - 0.22) / 0.38), hWall = p >= 0.6 ? H * Math.min(1, (p - 0.6) / 0.25) : 0;
           if (hWall > 0) built.push({ type: "Feature", properties: { id: pr.id, c: p >= 0.85 ? TYPES[pr.type].color : STAGE_COL[3], h: hWall, b: 0 }, geometry: geom });
           if (hFrame > hWall) built.push({ type: "Feature", properties: { id: pr.id, c: STAGE_COL[2], h: hFrame, b: hWall }, geometry: { type: "Polygon", coordinates: rect(pr.p, Math.max(300, r.footprint) * 0.92) } });
         }
-        if (st < 0 && p >= 1) {/* done */}
       }
-      // price tag
-      const txt = p > 0 ? (p >= 1 ? "СДАН · " : (STAGES[stageOf(p)]?.[0] || "").toUpperCase() + " · ") + fmtT(r.cost * spentShare(p)) : TYPES[pr.type].short + " · " + fmtT(r.cost);
+      const doneTag = lang === "kk" ? "ТАПСЫРЫЛДЫ · " : "СДАН · ";
+      const txt = p > 0 ? (p >= 1 ? doneTag : (STAGES[stageOf(p)]?.[0] || "").toUpperCase() + " · ") + fmtT(r.cost * spentShare(p)) : TYPES[pr.type].short + " · " + fmtT(r.cost);
       let m = markers.current[pr.id];
       if (!m) {
         const el = document.createElement("div"); el.className = "tw-mk";
@@ -88,7 +98,7 @@ export default function OpsPlanner() {
     map.getSource("ops-built").setData({ type: "FeatureCollection", features: built });
     const s = projects.find((x) => x.id === sel);
     map.getSource("ops-sel").setData(s ? { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: rect(s.p, Math.max(300, compute(s.type, s.inputs).footprint))[0] } } : EMPTY);
-  }, [projects, sel, map]);
+  }, [projects, sel, map, lang]);
 
   const cur = projects.find((x) => x.id === sel);
   const res = cur ? compute(cur.type, cur.inputs) : null;
@@ -112,10 +122,10 @@ export default function OpsPlanner() {
     if (!cur) return;
     setAi({ id: cur.id, kind, text: "", busy: true, source: "" });
     try {
-      const r = await fetch("/api/ops/explain", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, typeName: TYPES[cur.type].name, place: cur.place, mode: cur.mode, inputs: Object.fromEntries(INPUTS[cur.type].map(([k, l, u]) => [l + " (" + u + ")", cur.inputs[k]])), head: res.head, why: res.why, out: res.out, costText: fmtT(res.cost), months: res.months, warn: res.warn, laws }) });
+      const r = await fetch("/api/ops/explain", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, lang, typeName: typeLabel(cur.type), place: cur.place, mode: cur.mode, inputs: Object.fromEntries(INPUTS[cur.type].map(([k, l, u]) => [l + " (" + u + ")", cur.inputs[k]])), head: res.head, why: res.why, out: res.out, costText: fmtT(res.cost), months: res.months, warn: res.warn, laws }) });
       const j = await r.json();
-      setAi({ id: cur.id, kind, text: j.text || j.error || "Ошибка", busy: false, source: j.source || "" });
-    } catch (e) { setAi({ id: cur.id, kind, text: "Не удалось связаться с сервером.", busy: false, source: "" }); }
+      setAi({ id: cur.id, kind, text: j.text || j.error || pick("Ошибка", "Қате"), busy: false, source: j.source || "" });
+    } catch { setAi({ id: cur.id, kind, text: pick("Не удалось связаться с сервером.", "Сервермен байланыс орнату мүмкін болмады."), busy: false, source: "" }); }
   }
 
   const tot = projects.reduce((a, pr) => { const r = compute(pr.type, pr.inputs); a.cost += r.cost; if (pr.type === "school") a.seats += pr.inputs.seats; if (pr.type === "clinic") a.visits += pr.inputs.capacity; if (pr.type === "housing") a.res += pr.inputs.floors * pr.inputs.sections * pr.inputs.perFloor * pr.inputs.perApt; return a; }, { cost: 0, seats: 0, visits: 0, res: 0 });
@@ -126,49 +136,59 @@ export default function OpsPlanner() {
       {err && <div className="tw-err">{err}</div>}
       <div className="tw-chips" style={{ flexDirection: "column", alignItems: "flex-start" }}>
         <div className="ops-kpi">
-          <div><span>Объектов в плане</span><b>{projects.length}</b></div>
-          <div><span>Бюджет плана</span><b>{fmtT(tot.cost)}</b></div>
-          <div><span>Новых мест в школах</span><b>{tot.seats.toLocaleString("ru-RU")}</b></div>
-          <div><span>Посещений в смену</span><b>{tot.visits.toLocaleString("ru-RU")}</b></div>
-          <div><span>Новых жителей</span><b>{Math.round(tot.res).toLocaleString("ru-RU")}</b></div>
+          <div><span>{pick("Объектов в плане", "Жоспардағы нысандар")}</span><b>{projects.length}</b></div>
+          <div><span>{pick("Бюджет плана", "Жоспар бюджеті")}</span><b>{fmtT(tot.cost)}</b></div>
+          <div><span>{pick("Новых мест в школах", "Мектептердегі жаңа орын")}</span><b>{tot.seats.toLocaleString("ru-RU")}</b></div>
+          <div><span>{pick("Посещений в смену", "Ауысымдағы қабылдау")}</span><b>{tot.visits.toLocaleString("ru-RU")}</b></div>
+          <div><span>{pick("Новых жителей", "Жаңа тұрғындар")}</span><b>{Math.round(tot.res).toLocaleString("ru-RU")}</b></div>
         </div>
         <div className="ops-tools">
-          <span className="tw-lab" style={{ margin: "0 6px 0 4px" }}>Поставить</span>
-          {Object.entries(TYPES).map(([k, t]) => <button key={k} className={tool === k ? "on" : ""} onClick={() => setTool(k)}><i style={{ background: t.color }} />{t.name}</button>)}
+          <span className="tw-lab" style={{ margin: "0 6px 0 4px" }}>{pick("Поставить", "Қою")}</span>
+          {Object.entries(TYPES).map(([k, t]) => <button key={k} className={tool === k ? "on" : ""} onClick={() => setTool(k)}><i style={{ background: t.color }} />{typeLabel(k)}</button>)}
         </div>
-        <div className="tw-chip">КЛИКНИТЕ ПО КАРТЕ, ЧТОБЫ ПОСТАВИТЬ «{TYPES[tool].name.toUpperCase()}». КЛИК ПО ОБЪЕКТУ ОТКРЫВАЕТ РАСЧЁТ</div>
+        <div className="tw-chip">
+          {pick(
+            `КЛИКНИТЕ ПО КАРТЕ, ЧТОБЫ ПОСТАВИТЬ «${typeLabel(tool).toUpperCase()}». КЛИК ПО ОБЪЕКТУ ОТКРЫВАЕТ РАСЧЁТ`,
+            `«${typeLabel(tool).toUpperCase()}» ҚОЮ ҮШІН КАРТАҒА БАСЫҢЫЗ. НЫСАНДЫ БАСУ ЕСЕПТІ АШАДЫ`
+          )}
+        </div>
       </div>
 
       <aside className="tw-panel" style={{ width: 430 }}>
         {!cur && (
           <div>
-            <div className="tw-eye">Операционный центр · только для акимата</div>
-            <h1 className="tw-h">ПЛАН ГОРОДА <em style={{ color: "#FF4D1F" }}>НА ЦИФРАХ</em></h1>
-            <p className="tw-p">Выберите тип объекта слева и кликните по карте. Код посчитает, сколько нужно мест, детей, врачей, денег и месяцев для этой точки. Все исходные цифры можно поправить. Потом AI объяснит расчёт и соберёт черновик тендера или ГЧП.</p>
+            <div className="tw-eye">{pick("Операционный центр · только для акимата", "Операциялық орталық · тек әкімдікке")}</div>
+            <h1 className="tw-h">{pick("ПЛАН ГОРОДА", "ҚАЛА ЖОСПАРЫ")} <em style={{ color: "#FF4D1F" }}>{pick("НА ЦИФРАХ", "ЦИФРЛАРМЕН")}</em></h1>
+            <p className="tw-p">
+              {pick(
+                "Выберите тип объекта слева и кликните по карте. Код посчитает, сколько нужно мест, детей, врачей, денег и месяцев для этой точки. Все исходные цифры можно поправить. Потом AI объяснит расчёт и соберёт черновик тендера или ГЧП.",
+                "Сол жақтан нысан түрін таңдап, картаға басыңыз. Код осы нүкте үшін қанша орын, дәрігер, қаражат пен ай қажеттігін есептейді. Кейін AI есепті түсіндіріп, тендер немесе МЖӘ жобасын дайындайды."
+              )}
+            </p>
             <div className="tw-rows" style={{ marginTop: 18 }}>
-              {projects.map((pr) => { const r = compute(pr.type, pr.inputs); return <button key={pr.id} className="ops-li" onClick={() => setSel(pr.id)}><i style={{ background: TYPES[pr.type].color }} /><span>{TYPES[pr.type].name} · {pr.place}</span><b>{fmtT(r.cost)}</b></button>; })}
-              {!projects.length && <div className="tw-row"><span>Пока нет объектов</span><b>—</b></div>}
+              {projects.map((pr) => { const r = compute(pr.type, pr.inputs); return <button key={pr.id} className="ops-li" onClick={() => setSel(pr.id)}><i style={{ background: TYPES[pr.type].color }} /><span>{typeLabel(pr.type)} · {pr.place}</span><b>{fmtT(r.cost)}</b></button>; })}
+              {!projects.length && <div className="tw-row"><span>{pick("Пока нет объектов", "Әзірге нысандар жоқ")}</span><b>—</b></div>}
             </div>
           </div>
         )}
         {cur && res && (
           <>
             <div>
-              <button className="ops-back" onClick={() => setSel(null)}>← Все объекты</button>
-              <div className="tw-eye" style={{ marginTop: 12 }}>{TYPES[cur.type].name} · {cur.place}</div>
+              <button className="ops-back" onClick={() => setSel(null)}>← {pick("Все объекты", "Барлық нысандар")}</button>
+              <div className="tw-eye" style={{ marginTop: 12 }}>{typeLabel(cur.type)} · {cur.place}</div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12 }}>
                 <h1 className="tw-h" style={{ fontSize: 34 }}>{res.head.toUpperCase()}</h1>
-                <div className="ops-score" style={{ borderColor: res.score >= 75 ? "#22C55E" : res.score >= 50 ? "#F59E0B" : "#EF4444" }}><b>{res.score}</b><span>приоритет</span></div>
+                <div className="ops-score" style={{ borderColor: res.score >= 75 ? "#22C55E" : res.score >= 50 ? "#F59E0B" : "#EF4444" }}><b>{res.score}</b><span>{pick("приоритет", "басымдық")}</span></div>
               </div>
               <p className="tw-p">{res.why}</p>
             </div>
             <div className="ops-money">
-              <div><span>Стоимость</span><b>{fmtT(res.cost)}</b></div>
-              <div><span>Срок</span><b>{res.months} мес.</b></div>
-              <div><span>Этажей</span><b>{res.floors}</b></div>
+              <div><span>{pick("Стоимость", "Құны")}</span><b>{fmtT(res.cost)}</b></div>
+              <div><span>{pick("Срок", "Мерзім")}</span><b>{res.months} {pick("мес.", "ай")}</b></div>
+              <div><span>{pick("Этажей", "Қабат")}</span><b>{res.floors}</b></div>
             </div>
             <div>
-              <div className="tw-lab">Исходные данные · можно править</div>
+              <div className="tw-lab">{pick("Исходные данные · можно править", "Бастапқы деректер · түзетуге болады")}</div>
               {INPUTS[cur.type].map(([k, label, unit, , step, note]) => (
                 <label key={k} className="ops-in">
                   <span>{label}{note && <em>{note}</em>}</span>
@@ -178,29 +198,42 @@ export default function OpsPlanner() {
               ))}
             </div>
             <div>
-              <div className="tw-lab">Результат расчёта</div>
+              <div className="tw-lab">{pick("Результат расчёта", "Есеп нәтижесі")}</div>
               <div className="ops-grid">{res.out.map((o) => <div key={o.k}><span>{o.k}</span><b>{o.v}</b></div>)}</div>
               {res.warn.map((w) => <div key={w} className="ops-warn">⚠ {w}</div>)}
             </div>
             <div style={{ display: "flex", gap: 8 }}>
-              <button className="tw-go" style={{ flex: 1, height: 44, fontSize: 14 }} onClick={() => ask("explain")}>Подробно: объяснение AI</button>
-              <button className="ops-ghost" onClick={build}>{cur.progress > 0 && cur.progress < 1 ? "Строится…" : "Показать стройку"}</button>
+              <button className="tw-go" style={{ flex: 1, height: 44, fontSize: 14 }} onClick={() => ask("explain")}>{pick("Подробно: объяснение AI", "Толығырақ: AI түсіндірмесі")}</button>
+              <button className="ops-ghost" onClick={build}>{cur.progress > 0 && cur.progress < 1 ? pick("Строится…", "Салынуда…") : pick("Показать стройку", "Құрылысты көрсету")}</button>
             </div>
-            {ai.id === cur.id && ai.kind === "explain" && <div className="ops-ai">{ai.busy ? "AI думает…" : ai.text}{ai.source === "template" && !ai.busy && <small>Шаблон: на сервере нет ключа Claude</small>}</div>}
+            {ai.id === cur.id && ai.kind === "explain" && <div className="ops-ai">{ai.busy ? pick("AI думает…", "AI ойлануда…") : ai.text}{ai.source === "template" && !ai.busy && <small>{pick("Шаблон: на сервере нет ключа Claude", "Үлгі: серверде Claude кілті жоқ")}</small>}</div>}
             <div>
-              <div className="tw-lab">Дальше</div>
-              <div className="tw-seg"><button className={cur.mode === "tender" ? "on" : ""} onClick={() => upd({ mode: "tender" })}>Тендер (госзакупки)</button><button className={cur.mode === "ppp" ? "on" : ""} onClick={() => upd({ mode: "ppp" })}>ГЧП / инвестор</button></div>
-              <button className="ops-ghost" style={{ width: "100%", marginTop: 8 }} onClick={() => ask("tender")}>Собрать черновик {cur.mode === "ppp" ? "заявки ГЧП" : "техзадания для тендера"}</button>
-              {ai.id === cur.id && ai.kind === "tender" && <div className="ops-ai">{ai.busy ? "Собираю черновик…" : ai.text}{!ai.busy && <button className="ops-copy" onClick={() => navigator.clipboard?.writeText(ai.text)}>Скопировать</button>}</div>}
+              <div className="tw-lab">{pick("Дальше", "Келесі қадам")}</div>
+              <div className="tw-seg">
+                <button className={cur.mode === "tender" ? "on" : ""} onClick={() => upd({ mode: "tender" })}>{pick("Тендер (госзакупки)", "Тендер (мемсатып алу)")}</button>
+                <button className={cur.mode === "ppp" ? "on" : ""} onClick={() => upd({ mode: "ppp" })}>{pick("ГЧП / инвестор", "МЖӘ / инвестор")}</button>
+              </div>
+              <button className="ops-ghost" style={{ width: "100%", marginTop: 8 }} onClick={() => ask("tender")}>
+                {cur.mode === "ppp" ? pick("Собрать черновик заявки ГЧП", "МЖӘ өтінімінің жобасын дайындау") : pick("Собрать черновик техзадания для тендера", "Тендер ТТ жобасын дайындау")}
+              </button>
+              {ai.id === cur.id && ai.kind === "tender" && <div className="ops-ai">{ai.busy ? pick("Собираю черновик…", "Жоба дайындалуда…") : ai.text}{!ai.busy && <button className="ops-copy" onClick={() => navigator.clipboard?.writeText(ai.text)}>{pick("Скопировать", "Көшіру")}</button>}</div>}
             </div>
             <div>
-              <div className="tw-lab">Вердикт · правовая основа</div>
-              <div className="ops-verdict">Решает код по цифрам ({res.score >= 75 ? "рекомендуем строить" : res.score >= 50 ? "строить после уточнения данных" : "не рекомендуем в этой точке"}), объясняет AI, утверждает акимат.</div>
+              <div className="tw-lab">{pick("Вердикт · правовая основа", "Вердикт · құқықтық негіз")}</div>
+              <div className="ops-verdict">
+                {pick(
+                  `Решает код по цифрам (${res.score >= 75 ? "рекомендуем строить" : res.score >= 50 ? "строить после уточнения данных" : "не рекомендуем в этой точке"}), объясняет AI, утверждает акимат.`,
+                  `Цифрлар бойынша код шешеді (${res.score >= 75 ? "салуды ұсынамыз" : res.score >= 50 ? "деректерді нақтылағаннан кейін салу" : "бұл нүктеде ұсынбаймыз"}), AI түсіндіреді, әкімдік бекітеді.`
+                )}
+              </div>
               <ul className="ops-laws">{laws.map((l) => <li key={l}>{l}</li>)}</ul>
-              <div style={{ display: "flex", gap: 6 }}><input className="ops-law-in" placeholder="Добавить статью, например: ст. 224 …" value={extraLaw} onChange={(e) => setExtraLaw(e.target.value)} /><button className="ops-ghost" onClick={() => { if (extraLaw.trim()) { upd({ laws: [...(cur.laws || []), extraLaw.trim()] }); setExtraLaw(""); } }}>+</button></div>
-              <div style={{ font: "500 9px/1.6 ui-monospace,Menlo,monospace", color: "#6F6F69", marginTop: 6 }}>СТАТЬИ ПОДБИРАЕТ И ПРОВЕРЯЕТ ЮРИСТ АКИМАТА</div>
+              <div style={{ display: "flex", gap: 6 }}>
+                <input className="ops-law-in" placeholder={pick("Добавить статью, например: ст. 224 …", "Бап қосу, мысалы: 224-бап …")} value={extraLaw} onChange={(e) => setExtraLaw(e.target.value)} />
+                <button className="ops-ghost" onClick={() => { if (extraLaw.trim()) { upd({ laws: [...(cur.laws || []), extraLaw.trim()] }); setExtraLaw(""); } }}>+</button>
+              </div>
+              <div style={{ font: "500 9px/1.6 ui-monospace,Menlo,monospace", color: "#6F6F69", marginTop: 6 }}>{pick("СТАТЬИ ПОДБИРАЕТ И ПРОВЕРЯЕТ ЮРИСТ АКИМАТА", "БАПТАРДЫ ӘКІМДІК ЗАҢГЕРІ ТАҢДАЙДЫ ЖӘНЕ ТЕКСЕРЕДІ")}</div>
             </div>
-            <button className="ops-del" onClick={() => { setProjects((ps) => ps.filter((x) => x.id !== cur.id)); setSel(null); }}>Удалить объект</button>
+            <button className="ops-del" onClick={() => { setProjects((ps) => ps.filter((x) => x.id !== cur.id)); setSel(null); }}>{pick("Удалить объект", "Нысанды жою")}</button>
           </>
         )}
       </aside>
