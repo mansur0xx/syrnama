@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { useLang, LangSwitch } from "@/lib/lang";
 import Particles from "@/components/landing/Particles";
 import { LogoA, LogoB } from "@/components/Brand";
 import Backdrop from "@/components/landing/Backdrop";
@@ -54,14 +55,8 @@ const L = {
 };
 
 export default function Landing() {
-  const [lang, setLang] = useState("ru");
+  const { lang } = useLang();
   const t = L[lang];
-
-  useEffect(() => {
-    const saved = localStorage.getItem("qp-lang");
-    if (saved === "kk" || saved === "ru") setLang(saved);
-  }, []);
-  useEffect(() => { localStorage.setItem("qp-lang", lang); document.documentElement.lang = lang; }, [lang]);
 
   useEffect(() => {
     const io = new IntersectionObserver((es) => es.forEach((e) => e.target.classList.toggle("in", e.isIntersecting)), { threshold: 0.25 });
@@ -80,7 +75,7 @@ export default function Landing() {
         <a href="/" className="lp-logo" aria-label="Syrnama"><Logo /></a>
         <nav className="lp-links" style={{ visibility: "hidden" }} />
         <div className="lp-right">
-          <button className="lp-pill" onClick={() => setLang(lang === "ru" ? "kk" : "ru")} title={lang === "ru" ? "Тілді ауыстыру: қазақша" : "Сменить язык: русский"}>{lang === "ru" ? "РУС" : "ҚАЗ"}</button>
+          <LangSwitch cls="lp-pill" />
           <a className="lp-pill" href="/city" style={{ background: "#111", color: "#fff", borderColor: "#111" }}>{t.login} →</a>
         </div>
       </header>

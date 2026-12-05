@@ -5,8 +5,9 @@ import { useEffect, useRef, useState } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { maplibregl } from "@/lib/twin/map";
 import { useDarkMap, readRoads, readHospitals, tileZoom } from "@/lib/twin/useDarkMap";
-import { buildGraph, nearestNode, dist } from "@/lib/twin/graph";
+import { buildGraph, nearestNode } from "@/lib/twin/graph";
 import { planRace, posAt, doneLine, TRAFFIC, mmss } from "@/lib/twin/sim";
+import { useLang } from "@/lib/lang";
 
 const SPEEDUP = 12;
 const EMPTY = { type: "FeatureCollection", features: [] };
@@ -30,6 +31,8 @@ function marker(cls, html) {
 }
 
 export default function AmbulanceTwin() {
+  const { lang, pick } = useLang();
+  const langRef = useRef(lang); langRef.current = lang;
   const box = useRef(null);
   const { map, err } = useDarkMap(box);
   const S = useRef({ g: null, hosp: [], race: null, t: 0, run: false, cars: [], last: 0, corr: new Set(), clock: 0 });
@@ -37,7 +40,6 @@ export default function AmbulanceTwin() {
   const [ui, setUi] = useState({ status: "loading", traffic: "peak", cars: true, t: 0, run: false, race: null, hospN: 0, roads: 0 });
   const uiRef = useRef(ui); uiRef.current = ui;
 
-  // build graph + hospitals from what the map has loaded
   function rebuild() {
     if (!map || S.current.run) return;
     const lines = readRoads(map);
@@ -99,7 +101,8 @@ export default function AmbulanceTwin() {
     map.getSource("syr-n").setData(line(race.coords));
     map.getSource("syr-ai").setData(line(race.coords));
     map.getSource("syr-done").setData(EMPTY);
-    const callEl = marker("tw-mk", '<span class="dot" style="border-color:#DC2626"></span><span class="tag"><i class="siren"></i>ВЫЗОВ</span>');
+    const callLabel = langRef.current === "kk" ? "ШАҚЫРУ" : "ВЫЗОВ";
+    const callEl = marker("tw-mk", `<span class="dot" style="border-color:#DC2626"></span><span class="tag"><i class="siren"></i>${callLabel}</span>`);
     mk.current.call?.remove(); mk.current.ai?.remove(); mk.current.n?.remove(); mk.current.ai = mk.current.n = null;
     mk.current.call = new maplibregl.Marker({ element: callEl, anchor: "left" }).setLngLat(st.g.nodes[src].p).addTo(map);
     mk.current.hosp.forEach((m, i) => m.getElement().classList.toggle("best", st.hosp[i] === race.hospital));
@@ -127,7 +130,8 @@ export default function AmbulanceTwin() {
     map.getSource("syr-done").setData(line(doneLine(r.AI, st.t)));
     if (!mk.current.ai) {
       mk.current.call?.remove(); mk.current.call = null;
-      mk.current.n = new maplibregl.Marker({ element: marker("tw-mk", '<span class="dot" style="border-color:#8E8E87"></span><span class="tag" style="background:#3a3a37"><i class="siren"></i>ОБЫЧНАЯ</span>'), anchor: "left" }).setLngLat(n.p).addTo(map);
+      const normLabel = langRef.current === "kk" ? "ҚАЛЫПТЫ" : "ОБЫЧНАЯ";
+      mk.current.n = new maplibregl.Marker({ element: marker("tw-mk", `<span class="dot" style="border-color:#8E8E87"></span><span class="tag" style="background:#3a3a37"><i class="siren"></i>${normLabel}</span>`), anchor: "left" }).setLngLat(n.p).addTo(map);
       mk.current.ai = new maplibregl.Marker({ element: marker("tw-mk", '<span class="dot" style="border-color:#22C55E;box-shadow:0 0 0 6px rgba(34,197,94,.3)"></span><span class="tag" style="background:#16A34A"><i class="siren"></i>AI</span>'), anchor: "left" }).setLngLat(a.p).addTo(map);
     }
     mk.current.ai.setLngLat(a.p); mk.current.n.setLngLat(n.p);
@@ -170,7 +174,25 @@ export default function AmbulanceTwin() {
   const done = r && !ui.run && t >= Math.max(r.N.T, r.AI.T);
   const saved = r ? Math.max(0, r.N.T - r.AI.T) : 0;
   const nPos = r ? posAt(r.N, t) : null, aPos = r ? posAt(r.AI, t) : null;
-  const hint = ui.status === "loading" ? "ЗАГРУЖАЮ УЛИЦЫ КЫЗЫЛОРДЫ…" : ui.status === "nohosp" ? "В ЭТОЙ ЧАСТИ КАРТЫ НЕТ БОЛЬНИЦ · СДВИНЬТЕ ИЛИ ОТДАЛИТЕ КАРТУ" : ui.status === "far" ? "РЯДОМ НЕТ ДОРОГИ · КЛИКНИТЕ БЛИЖЕ К УЛИЦЕ" : ui.status === "empty" || ui.status === "noroute" ? "ПРИБЛИЗЬТЕ КАРТУ К ЦЕНТРУ ГОРОДА" : started ? "СКОРОСТЬ ×12 · СЕРАЯ ЖДЁТ НА КРАСНОМ, ЗЕЛЁНОЙ AI ОТКРЫВАЕТ СВЕТОФОРЫ" : "КЛИКНИТЕ В ЛЮБОЕ МЕСТО КАРТЫ, ЧТОБЫ ВЫЗВАТЬ СКОРУЮ";
+
+  const hint = ui.status === "loading"
+    ? pick("ЗАГРУЖАЮ УЛИЦЫ КЫЗЫЛОРДЫ…", "ҚЫЗЫЛОРДА КӨШЕЛЕРІ ЖҮКТЕЛУДЕ…")
+    : ui.status === "nohosp"
+      ? pick("В ЭТОЙ ЧАСТИ КАРТЫ НЕТ БОЛЬНИЦ · СДВИНЬТЕ ИЛИ ОТДАЛИТЕ КАРТУ", "КАРТАНЫҢ БҰЛ БӨЛІГІНДЕ АУРУХАНА ЖОҚ · КАРТАНЫ ЖЫЛЖЫТЫҢЫЗ")
+      : ui.status === "far"
+        ? pick("РЯДОМ НЕТ ДОРОГИ · КЛИКНИТЕ БЛИЖЕ К УЛИЦЕ", "ЖАҚЫН ЖЕРДЕ ЖОЛ ЖОҚ · КӨШЕГЕ ЖАҚЫНЫРАҚ БАСЫҢЫЗ")
+        : ui.status === "empty" || ui.status === "noroute"
+          ? pick("ПРИБЛИЗЬТЕ КАРТУ К ЦЕНТРУ ГОРОДА", "КАРТАНЫ ҚАЛА ОРТАЛЫҒЫНА ЖАҚЫНДАТЫҢЫЗ")
+          : started
+            ? pick("СКОРОСТЬ ×12 · СЕРАЯ ЖДЁТ НА КРАСНОМ, ЗЕЛЁНОЙ AI ОТКРЫВАЕТ СВЕТОФОРЫ", "ЖЫЛДАМДЫҚ ×12 · СҰР ҚЫЗЫЛДА КҮТЕДІ, ЖАСЫЛҒА AI БАҒДАРШАМ АШАДЫ")
+            : pick("КЛИКНИТЕ В ЛЮБОЕ МЕСТО КАРТЫ, ЧТОБЫ ВЫЗВАТЬ СКОРУЮ", "ЖЕДЕЛ ЖӘРДЕМ ШАҚЫРУ ҮШІН КАРТАНЫҢ КЕЗ КЕЛГЕН ЖЕРІНЕ БАСЫҢЫЗ");
+
+  const trafficBtns = [
+    ["night", pick("Ночь", "Түн")],
+    ["day", pick("День", "Күн")],
+    ["peak", pick("Пик", "Қарбалас")],
+    ["jam", pick("Пробка", "Кептеліс")],
+  ];
 
   return (
     <>
@@ -178,40 +200,81 @@ export default function AmbulanceTwin() {
       {err && <div className="tw-err">{err}</div>}
       <div className="tw-chips">
         <div className="tw-chip">{hint}</div>
-        <div className="tw-chip"><i style={{ background: "#22C55E" }} />AI-КОРИДОР<i style={{ background: "#8E8E87" }} />ОБЫЧНЫЙ<i style={{ background: "#2563EB", width: 8, height: 8, borderRadius: 2 }} />БОЛЬНИЦЫ: {ui.hospN}</div>
+        <div className="tw-chip">
+          <i style={{ background: "#22C55E" }} />{pick("AI-КОРИДОР", "AI-ДӘЛІЗ")}
+          <i style={{ background: "#8E8E87" }} />{pick("ОБЫЧНЫЙ", "ҚАЛЫПТЫ")}
+          <i style={{ background: "#2563EB", width: 8, height: 8, borderRadius: 2 }} />{pick("БОЛЬНИЦЫ", "АУРУХАНАЛАР")}: {ui.hospN}
+        </div>
       </div>
       {r && started && (
         <div className="tw-score">
-          <div><div className="tw-lab">Обычные светофоры</div><b>{mmss(Math.min(t, r.N.T))}</b><span style={{ fontSize: 12, color: "#A3A39C" }}>{r.N.seg.filter((s) => s.wait && t >= s.t0).length} остановок · {nPos.end ? "на месте" : nPos.wait ? "стоит на красном" : "едет"}</span></div>
-          <div><div className="tw-lab" style={{ color: "#22C55E" }}>AI · зелёный коридор</div><b style={{ color: "#22C55E" }}>{mmss(Math.min(t, r.AI.T))}</b><span style={{ fontSize: 12, color: "#A3A39C" }}>0 остановок · {aPos.end ? "на месте" : "едет"}</span></div>
+          <div>
+            <div className="tw-lab">{pick("Обычные светофоры", "Қалыпты бағдаршамдар")}</div>
+            <b>{mmss(Math.min(t, r.N.T))}</b>
+            <span style={{ fontSize: 12, color: "#A3A39C" }}>
+              {r.N.seg.filter((s) => s.wait && t >= s.t0).length} {pick("остановок", "аялдама")} · {nPos.end ? pick("на месте", "жетті") : nPos.wait ? pick("стоит на красном", "қызылда тұр") : pick("едет", "жүріп барады")}
+            </span>
+          </div>
+          <div>
+            <div className="tw-lab" style={{ color: "#22C55E" }}>{pick("AI · зелёный коридор", "AI · жасыл дәліз")}</div>
+            <b style={{ color: "#22C55E" }}>{mmss(Math.min(t, r.AI.T))}</b>
+            <span style={{ fontSize: 12, color: "#A3A39C" }}>
+              0 {pick("остановок", "аялдама")} · {aPos.end ? pick("на месте", "жетті") : pick("едет", "жүріп барады")}
+            </span>
+          </div>
         </div>
       )}
       <aside className="tw-panel">
         <div>
-          <div className="tw-eye">Цифровой двойник · реальная карта</div>
-          <h1 className="tw-h">ВЫЗОВИТЕ СКОРУЮ <em>В ЛЮБУЮ ТОЧКУ</em></h1>
-          <p className="tw-p">Кликните по карте. Система найдёт ближайшую больницу по времени в пути, проложит маршрут по настоящим улицам Кызылорды и покажет, как AI переключает светофоры.</p>
+          <div className="tw-eye">{pick("Цифровой двойник · реальная карта", "Цифрлық егіз · нақты карта")}</div>
+          <h1 className="tw-h">
+            {pick("ВЫЗОВИТЕ СКОРУЮ", "ЖЕДЕЛ ЖӘРДЕМДІ")} <em>{pick("В ЛЮБУЮ ТОЧКУ", "КЕЗ КЕЛГЕН НҮКТЕГЕ")}</em>
+          </h1>
+          <p className="tw-p">
+            {pick(
+              "Кликните по карте. Система найдёт ближайшую больницу по времени в пути, проложит маршрут по настоящим улицам Кызылорды и покажет, как AI переключает светофоры.",
+              "Картаға басыңыз. Жүйе жол уақыты бойынша ең жақын аурухананы табады, Қызылорданың нақты көшелерімен бағыт салады және AI бағдаршамдарды қалай ауыстыратынын көрсетеді."
+            )}
+          </p>
         </div>
         <div className="tw-rows">
-          <div className="tw-row"><span>Ближайшая больница</span><b>{r ? r.hospital.name : "—"}</b></div>
-          <div className="tw-row"><span>Маршрут</span><b>{r ? (r.AI.len / 1000).toFixed(1).replace(".", ",") + " км" : "—"}</b></div>
-          <div className="tw-row"><span>Светофоров на пути</span><b>{r ? r.signals.length : "—"}</b></div>
+          <div className="tw-row"><span>{pick("Ближайшая больница", "Ең жақын аурухана")}</span><b>{r ? r.hospital.name : "—"}</b></div>
+          <div className="tw-row"><span>{pick("Маршрут", "Бағыт")}</span><b>{r ? (r.AI.len / 1000).toFixed(1).replace(".", ",") + " " + pick("км", "км") : "—"}</b></div>
+          <div className="tw-row"><span>{pick("Светофоров на пути", "Жолдағы бағдаршамдар")}</span><b>{r ? r.signals.length : "—"}</b></div>
         </div>
         <div>
-          <div className="tw-lab">Трафик города</div>
-          <div className="tw-seg">{[["night", "Ночь"], ["day", "День"], ["peak", "Пик"], ["jam", "Пробка"]].map(([k, l]) => <button key={k} className={ui.traffic === k ? "on" : ""} onClick={() => setTraffic(k)} disabled={ui.run}>{l}</button>)}</div>
-          <button className={"tw-tgl" + (ui.cars ? " on" : "")} onClick={() => setUi((u) => ({ ...u, cars: !u.cars }))}><span>Машины горожан</span><i /></button>
+          <div className="tw-lab">{pick("Трафик города", "Қала трафигі")}</div>
+          <div className="tw-seg">
+            {trafficBtns.map(([k, l]) => (
+              <button key={k} className={ui.traffic === k ? "on" : ""} onClick={() => setTraffic(k)} disabled={ui.run}>{l}</button>
+            ))}
+          </div>
+          <button className={"tw-tgl" + (ui.cars ? " on" : "")} onClick={() => setUi((u) => ({ ...u, cars: !u.cars }))}>
+            <span>{pick("Машины горожан", "Қала көліктері")}</span><i />
+          </button>
         </div>
-        <button className="tw-go" onClick={go} disabled={!r || ui.run}>{done ? "Повторить" : ui.run ? "Едут…" : "Поехали"} <span>→</span></button>
+        <button className="tw-go" onClick={go} disabled={!r || ui.run}>
+          {done ? pick("Повторить", "Қайталау") : ui.run ? pick("Едут…", "Жолда…") : pick("Поехали", "Жіберу")} <span>→</span>
+        </button>
         {done && (
           <div className="tw-card">
-            <div className="tw-lab" style={{ color: "#22C55E" }}>Результат</div>
-            <div className="tw-big">AI БЫСТРЕЕ НА <span style={{ color: "#22C55E" }}>{mmss(saved)}</span> <span style={{ color: "#6F6F69" }}>({Math.round((saved / r.N.T) * 100)}%)</span></div>
-            <div className="tw-p" style={{ marginTop: 0 }}>Остановок на красном: {r.N.stops} → 0. Машин горожан подождали на поперечных улицах: <b style={{ color: "#F3F2EE" }}>{r.crossCars}</b>. Это честная цена коридора.</div>
+            <div className="tw-lab" style={{ color: "#22C55E" }}>{pick("Результат", "Нәтиже")}</div>
+            <div className="tw-big">
+              {pick("AI БЫСТРЕЕ НА", "AI ЖЫЛДАМЫРАҚ")} <span style={{ color: "#22C55E" }}>{mmss(saved)}</span> <span style={{ color: "#6F6F69" }}>({Math.round((saved / r.N.T) * 100)}%)</span>
+            </div>
+            <div className="tw-p" style={{ marginTop: 0 }}>
+              {pick(
+                <>Остановок на красном: {r.N.stops} → 0. Машин горожан подождали на поперечных улицах: <b style={{ color: "#F3F2EE" }}>{r.crossCars}</b>. Это честная цена коридора.</>,
+                <>Қызыл шамда тоқтау: {r.N.stops} → 0. Көлденең көшелерде күткен көліктер: <b style={{ color: "#F3F2EE" }}>{r.crossCars}</b>. Бұл дәліздің әділ бағасы.</>
+              )}
+            </div>
           </div>
         )}
         <div style={{ marginTop: "auto", font: "500 9px/1.6 ui-monospace,Menlo,monospace", letterSpacing: ".08em", color: "#6F6F69" }}>
-          УЛИЦЫ И БОЛЬНИЦЫ: OPENSTREETMAP. СВЕТОФОРАМИ СЧИТАЕМ ПЕРЕКРЁСТКИ ГЛАВНЫХ УЛИЦ, ОТКРЫТОГО РЕЕСТРА АСУДД НЕТ. ЭТО СИМУЛЯЦИЯ, К РЕАЛЬНЫМ СВЕТОФОРАМ НЕ ПОДКЛЮЧЕНО.
+          {pick(
+            "УЛИЦЫ И БОЛЬНИЦЫ: OPENSTREETMAP. СВЕТОФОРАМИ СЧИТАЕМ ПЕРЕКРЁСТКИ ГЛАВНЫХ УЛИЦ, ОТКРЫТОГО РЕЕСТРА АСУДД НЕТ. ЭТО СИМУЛЯЦИЯ, К РЕАЛЬНЫМ СВЕТОФОРАМ НЕ ПОДКЛЮЧЕНО.",
+            "КӨШЕЛЕР МЕН АУРУХАНАЛАР: OPENSTREETMAP. БАҒДАРШАМ РЕТІНДЕ НЕГІЗГІ КӨШЕЛЕР ҚИЫЛЫСТАРЫ АЛЫНДЫ. БҰЛ СИМУЛЯЦИЯ, НАҚТЫ БАҒДАРШАМДАРҒА ҚОСЫЛМАҒАН."
+          )}
         </div>
       </aside>
     </>

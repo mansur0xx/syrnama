@@ -1,6 +1,7 @@
 import "./globals.css";
 import { INLINE_HEAD_SCRIPT } from "@/lib/client/pageTransition";
 import PageTransitions from "@/components/PageTransitions";
+import { LangProvider } from "@/lib/lang";
 
 export const metadata = {
   title: "Syrnama — цифровой двойник Кызылорды",
@@ -12,7 +13,12 @@ export default function RootLayout({ children }) {
   return (
     <html lang="ru">
       <head><script dangerouslySetInnerHTML={{ __html: INLINE_HEAD_SCRIPT }} /></head>
-      <body><PageTransitions />{children}</body>
+      <body>
+        <LangProvider>
+          <PageTransitions />
+          {children}
+        </LangProvider>
+      </body>
     </html>
   );
 }
