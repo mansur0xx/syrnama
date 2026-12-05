@@ -1,12 +1,18 @@
+import "./globals.css";
+import { INLINE_HEAD_SCRIPT } from "@/lib/client/pageTransition";
+import PageTransitions from "@/components/PageTransitions";
+
 export const metadata = {
-  title: "Syrnama — Smart City Decision Support",
-  description: "Система поддержки решений для акимата Кызылорды",
+  title: "Syrnama — цифровой двойник Кызылорды",
+  description: "AI-платформа обращений 109, ЧС и цифрового двойника Кызылорды",
 };
+export const viewport = { width: "device-width", initialScale: 1, maximumScale: 1, themeColor: "#0b1220" };
 
 export default function RootLayout({ children }) {
   return (
     <html lang="ru">
-      <body>{children}</body>
+      <head><script dangerouslySetInnerHTML={{ __html: INLINE_HEAD_SCRIPT }} /></head>
+      <body><PageTransitions />{children}</body>
     </html>
   );
 }
